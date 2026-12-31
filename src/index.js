@@ -187,27 +187,20 @@ function timeParts(timestamp, timeZone) {
 }
 
 function recapSchedule(timestamp) {
-  const ist = timeParts(timestamp, "Asia/Kolkata");
-  // Recaps cover completed Monday–Friday sessions. Saturday reports Friday;
-  // Sunday and Monday have no new completed weekday session to summarize.
-  if (!["Tue", "Wed", "Thu", "Fri", "Sat"].includes(ist.weekday)) return null;
-  const newYork = timeParts(timestamp, "America/New_York");
-  const daylightTime = newYork.timeZoneName === "GMT-4";
-  const targetHour = daylightTime ? "02" : "03";
-  const due = Number(ist.hour) > Number(targetHour) ||
-    (ist.hour === targetHour && Number(ist.minute) >= 30);
+  const ny = timeParts(timestamp, "America/New_York");
+  // At 5 p.m. New York, the just-finished weekday trading day is ready.
+  // Convert the previous NY calendar date to the recap session date.
+  if (!(["Tue", "Wed", "Thu", "Fri", "Sat"].includes(ny.weekday))) return null;
+  const due = Number(ny.hour) > 17 || (ny.hour === "17" && Number(ny.minute) >= 0);
   if (!due) return null;
+  const todayNy = dateKey(timestamp, "America/New_York");
+  const sessionDate = addDateDays(todayNy, -1);
+  const sessionWeekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" })
+    .format(new Date(`${sessionDate}T12:00:00Z`));
+  if (!["Mon", "Tue", "Wed", "Thu", "Fri"].includes(sessionWeekday)) return null;
   const istDate = dateKey(timestamp, "Asia/Kolkata");
-  const [year, month, day] = istDate.split("-").map(Number);
-  const midnightUtc = Date.UTC(year, month - 1, day) - 330 * 60 * 1000;
-  const reportTimestamp = midnightUtc + Number(targetHour) * 60 * 60 * 1000 + 30 * 60 * 1000;
-  return {
-    istDate,
-    sessionDate: dateKey(reportTimestamp, "America/New_York"),
-    weekday: ist.weekday
-  };
+  return { istDate, sessionDate, weekday: ny.weekday };
 }
-
 function addDateDays(value, days) {
   const date = new Date(`${value}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -250,7 +243,7 @@ async function postRecap(env, kind, reportDate, content, deliveryDate = reportDa
 async function sendDailyRecap(env, sessionDate, deliveryDate) {
   const counts = JSON.parse(await env.ALERTS.get(recapKey(sessionDate)) || "{\"bullish\":0,\"bearish\":0}");
   const total = (counts.bullish || 0) + (counts.bearish || 0);
-  const content = `📊 **GOLD H1 DAILY SWEEP RECAP — ${sessionDate} (New York session)**\n🟢 Bullish: **${counts.bullish || 0}**  |  🔴 Bearish: **${counts.bearish || 0}**  |  Total: **${total}**`;
+  const content = `📊 **GOLD H1 DAILY SWEEP RECAP — ${sessionDate} (full NY trading day)**\n🟢 Bullish: **${counts.bullish || 0}**  |  🔴 Bearish: **${counts.bearish || 0}**  |  Total: **${total}**`;
   await postRecap(env, "daily", sessionDate, content, deliveryDate);
 }
 
@@ -804,14 +797,14 @@ function preAlertText(symbol, timeframe, direction, stage, c1, live, elapsedMs, 
   const bullish = direction === "BULLISH";
   const emoji = bullish ? "🟢" : "🔴";
   const word = bullish ? "Bullish" : "Bearish";
-  const headline = stage.pct === 50 ? "sweep possible" : "sweep still holding";
+  const headline = stage.pct === 50 ? "Possible sweep" : "Possible sweep still holding";
   const level = bullish
     ? `Wick is below C1 low ${c1.low}`
     : `Wick is above C1 high ${c1.high}`;
   const pctNow = Math.round(elapsedMs * 100 / durationMs);
   return (
-    `${isTest ? "🧪 TEST · " : ""}${emoji} **${word} ${headline}** (${symbol} ${timeframe})\n` +
-    `Candle is ${formatElapsed(elapsedMs)} in (${pctNow}%). ${level}, price is back inside at ${live.close}.`
+    `${isTest ? "🧪 TEST · " : ""}${emoji} **${headline}** (${symbol} ${timeframe})\n` +
+    `${formatElapsed(elapsedMs)} in (${pctNow}%). ${level}; close ${live.close}.`
   );
 }
 
@@ -866,5 +859,7 @@ async function runPreAlerts(env) {
     }
   }
 }
+
+
 
 
